@@ -381,6 +381,18 @@ def search_by_barcode(barcode, pos_profile):
 			company=pos_profile_doc.company,
 		)
 
+		# Match the POS catalogue contract: use the selling list price as the
+		# base rate; Avenue88 promotions are calculated separately at checkout.
+		item_details["rate"] = item_details.get("price_list_rate") or item_details.get("rate") or 0
+		item_details["warehouse"] = pos_profile_doc.warehouse
+		item_details["is_stock_item"] = item_doc.is_stock_item
+		item_details["has_variants"] = item_doc.has_variants
+		# The selector already adds the stock UOM. Only send alternative UOMs.
+		item_details["item_uoms"] = [
+			row for row in item_details.get("item_uoms", [])
+			if row.get("uom") != item_doc.stock_uom
+		]
+
 		return item_details
 	except Exception as e:
 		frappe.log_error(frappe.get_traceback(), "Search by Barcode Error")

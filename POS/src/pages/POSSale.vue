@@ -237,6 +237,9 @@
 						:pos-profile="shiftStore.profileName"
 						:currency="shiftStore.profileCurrency"
 						:applied-offers="cartStore.appliedOffers"
+						:promotions-enabled="!!shiftStore.currentProfile?.custom_avenue88_promotions_enabled"
+						:calculating-promotions="calculatingPromotions"
+						@calculate-promotions="calculateCartPromotions"
 						:warehouses="profileWarehouses"
 						@update-quantity="cartStore.updateItemQuantity"
 						@remove-item="(itemCode, uom) => cartStore.removeItem(itemCode, uom)"
@@ -794,6 +797,7 @@ const stockStore = useStockStore()
 // Note: settingsStore is an alias to posSettingsStore (same Pinia store singleton)
 const settingsStore = posSettingsStore
 const checkoutPromotionQuote = ref(null)
+const calculatingPromotions = ref(false)
 
 // Real-time stock updates
 const { onStockUpdate } = useRealtimeStock()
@@ -1557,21 +1561,17 @@ function handleCreateCustomer(searchValue) {
 	uiStore.showCreateCustomerDialog = true
 }
 
-async function handleProceedToPayment() {
-	if (cartStore.isEmpty) {
-		showWarning(__("Please add items to cart before proceeding to payment"))
-		return
-	}
+function promotionCartSignature() {
+	return JSON.stringify([cartStore.posProfile, cartStore.invoiceItems.map(item =>
+		[item.item_code, item.quantity, item.uom, item.price_list_rate ?? item.rate])])
+}
 
-	const customerValue = cartStore.customer?.name || cartStore.customer
-	if (!customerValue && !shiftStore.profileCustomer) {
-		showWarning(__("Please select a customer before proceeding"))
-		uiStore.showCustomerDialog = true
-		pendingPaymentAfterCustomer.value = true
-		return
-	}
-
+// Share the authoritative quote between cart preview and checkout.
+async function calculateCartPromotions() {
+	if (calculatingPromotions.value) return false
+	calculatingPromotions.value = true
 	checkoutPromotionQuote.value = null
+	const cartSnapshot = promotionCartSignature()
 	if (shiftStore.currentProfile?.custom_avenue88_promotions_enabled) {
 		try {
 			const profile = cartStore.posProfile
@@ -1599,6 +1599,9 @@ async function handleProceedToPayment() {
 				facts[line.item_code] = proof.facts
 				return { item_code: line.item_code, qty: line.quantity, basePrice: proof.basePrice }
 			})
+			if (cartSnapshot !== promotionCartSignature()) {
+				throw new Error(__("The cart changed. Calculate promotions again."))
+			}
 			const quote = quotePromotionCart(lines, facts, bundle.configuration, date)
 			const discounts = new Map()
 			for (const line of quote.lines) {
@@ -1613,9 +1616,29 @@ async function handleProceedToPayment() {
 			checkoutPromotionQuote.value = { ...quote, snapshot: bundle.configuration, itemProofs }
 		} catch (error) {
 			showError(error.message)
-			return
+			calculatingPromotions.value = false
+			return false
 		}
 	}
+	calculatingPromotions.value = false
+	return true
+}
+
+async function handleProceedToPayment() {
+	if (cartStore.isEmpty) {
+		showWarning(__("Please add items to cart before proceeding to payment"))
+		return
+	}
+
+	const customerValue = cartStore.customer?.name || cartStore.customer
+	if (!customerValue && !shiftStore.profileCustomer) {
+		showWarning(__("Please select a customer before proceeding"))
+		uiStore.showCustomerDialog = true
+		pendingPaymentAfterCustomer.value = true
+		return
+	}
+
+	if (!await calculateCartPromotions()) return
 	uiStore.showPaymentDialog = true
 }
 

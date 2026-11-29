@@ -636,6 +636,16 @@
 				</div>
 			</div>
 
+			<button
+				v-if="promotionsEnabled && items.length > 0"
+				type="button"
+				@click="$emit('calculate-promotions')"
+				:disabled="calculatingPromotions"
+				class="w-full mb-2 py-2 px-3 rounded-lg font-semibold text-xs text-green-800 bg-green-50 border border-green-300 hover:bg-green-100 disabled:opacity-50 touch-manipulation"
+			>
+				{{ calculatingPromotions ? __('Calculating promotions…') : __('Calculate promotions') }}
+			</button>
+
 			<!-- Grand Total -->
 			<div class="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg p-2.5 mb-1.5">
 				<div class="flex items-center justify-between">
@@ -758,6 +768,8 @@ const props = defineProps({
 		default: 0,
 	},
 	posProfile: String,
+	promotionsEnabled: Boolean,
+	calculatingPromotions: Boolean,
 	currency: {
 		type: String,
 		default: "USD",
@@ -779,6 +791,7 @@ const props = defineProps({
  * Events emitted to parent component for cart operations
  */
 const emit = defineEmits([
+	'calculate-promotions',
 	"update-quantity",    // (itemCode, newQty, uom?) - Update item quantity
 	"remove-item",        // (itemCode, uom?) - Remove item from cart
 	"select-customer",    // (customer) - Select/change customer

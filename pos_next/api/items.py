@@ -41,10 +41,13 @@ def get_stock_availability(item_code, warehouse):
 		# Include all child warehouses when a group warehouse is set
 		warehouses = frappe.db.get_descendants("Warehouse", warehouse) or []
 
-	rows = frappe.get_all(
-		"Bin",
-		fields=["sum(actual_qty) as actual_qty"],
-		filters={"item_code": item_code, "warehouse": ["in", warehouses]},
+	Bin = DocType("Bin")
+	rows = (
+		frappe.qb.from_(Bin)
+		.select(fn.Sum(Bin.actual_qty).as_("actual_qty"))
+		.where(Bin.item_code == item_code)
+		.where(Bin.warehouse.isin(warehouses))
+		.run(as_dict=True)
 	)
 
 	return flt(rows[0].actual_qty) if rows else 0.0
@@ -476,12 +479,17 @@ def get_item_variants(template_item, pos_profile):
 		variant_filters = {"variant_of": template_item, "disabled": 0, "is_sales_item": 1}
 
 		# Add company filter to show items for specific company + global items
+		variant_company_filters = []
 		if pos_profile_doc.company:
-			variant_filters["ifnull(custom_company, '')"] = ["in", [pos_profile_doc.company, ""]]
+			variant_company_filters = [
+				["custom_company", "=", pos_profile_doc.company],
+				["custom_company", "is", "not set"],
+			]
 
 		variants = frappe.get_all(
 			"Item",
 			filters=variant_filters,
+			or_filters=variant_company_filters,
 			fields=[
 				"name as item_code",
 				"item_name",
@@ -953,7 +961,7 @@ def get_items(pos_profile, search_term=None, item_group=None, start=0, limit=20)
 		filters = {
 			"disabled": 0,
 			"is_sales_item": 1,  # Only show items with "Allow Sales" enabled
-			"ifnull(variant_of, '')": "",  # Exclude items that are variants of a template
+			"variant_of": ["is", "not set"],  # Exclude items that are variants of a template
 		}
 
 		# IMPORTANT: Filtering logic explained:
@@ -963,8 +971,12 @@ def get_items(pos_profile, search_term=None, item_group=None, start=0, limit=20)
 
 		# Add company filter - show items for specific company + global items (empty company)
 		# Global items (custom_company is empty) are available to all companies
+		company_filters = []
 		if pos_profile_doc.company:
-			filters["ifnull(custom_company, '')"] = ["in", [pos_profile_doc.company, ""]]
+			company_filters = [
+				["custom_company", "=", pos_profile_doc.company],
+				["custom_company", "is", "not set"],
+			]
 
 		# Add item group filter if provided
 		if item_group:
@@ -1019,6 +1031,7 @@ def get_items(pos_profile, search_term=None, item_group=None, start=0, limit=20)
 			items = frappe.get_list(
 				"Item",
 				filters=filters,
+				or_filters=company_filters,
 				fields=[
 					"name as item_code",
 					"item_name",

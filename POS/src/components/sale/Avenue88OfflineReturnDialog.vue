@@ -575,6 +575,7 @@ const { showSuccess, showError, showWarning } = useToast()
 
 const props = defineProps({
 	modelValue: Boolean,
+	enforceOriginalRefunds: Boolean,
 	posProfile: String,
 	posOpeningShift: String,
 	currency: {
@@ -1205,6 +1206,10 @@ function decrementQty(item) {
 }
 
 async function handleCreateReturn() {
+	if (props.enforceOriginalRefunds) {
+		showWarning(__("Reconnect before returning this invoice. Original payment balances must be checked online."));
+		return;
+	}
 	if (isAuthorizationRequired("Sales Invoice Return")) {
 		showWarning(__("Reconnect to obtain authorization before processing this return."));
 		return;

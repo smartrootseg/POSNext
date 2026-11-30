@@ -609,6 +609,7 @@
 			<component
 			:is="offlineStore.isOffline && shiftStore.currentProfile?.custom_avenue88_promotions_enabled ? Avenue88OfflineReturnDialog : ReturnInvoiceDialog"
 				v-model="uiStore.showReturnDialog"
+				:enforce-original-refunds="Boolean(shiftStore.currentProfile?.custom_avenue88_original_refunds)"
 				:pos-profile="shiftStore.profileName"
 				:pos-opening-shift="shiftStore.currentShift?.name"
 				:currency="shiftStore.profileCurrency"

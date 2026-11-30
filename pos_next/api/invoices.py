@@ -2995,15 +2995,19 @@ def prepare_return_invoice(invoice_name, pos_opening_shift=None):
 	# code have additional safety nets for cases where this remap doesn't run
 	# (e.g. no pos_opening_shift provided) or for already-submitted invoices
 	# with the wrong payment mode.
+	current_profile = invoice_info.pos_profile
 	if pos_opening_shift:
-		current_profile = frappe.db.get_value("POS Opening Shift", pos_opening_shift, "pos_profile")
-		if current_profile:
-			payments_data = _remap_foreign_payment_modes(
-				payments_data, current_profile, invoice_info.pos_profile
-			)
+		current_profile = frappe.db.get_value("POS Opening Shift", pos_opening_shift, "pos_profile") or current_profile
+	original_refunds = False
+	if "avenue88_custom" in frappe.get_installed_apps():
+		from avenue88_custom.api.original_refunds import policy_enabled
+		original_refunds = policy_enabled(invoice_info.pos_profile, current_profile)
+	if current_profile and not original_refunds:
+		payments_data = _remap_foreign_payment_modes(payments_data, current_profile, invoice_info.pos_profile)
 
 	# Include original invoice data for reference (payments, amounts, etc.)
 	return_dict["_original_invoice"] = {
+		"custom_avenue88_original_refunds": original_refunds,
 		"custom_avenue88_promotion_groups": frappe.db.get_value("Sales Invoice", invoice_name, "custom_avenue88_promotion_groups") if frappe.get_meta("Sales Invoice").has_field("custom_avenue88_promotion_groups") else None,
 		"name": invoice_name,
 		"grand_total": invoice_info.grand_total,

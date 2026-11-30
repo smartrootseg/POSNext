@@ -748,7 +748,7 @@
 
 					<!-- Add to Customer Credit Option (only for non-credit sales) -->
 					<div
-						v-if="!isOriginalCreditSale"
+						v-if="!isOriginalCreditSale && !strictRefund"
 						class="bg-emerald-50 rounded-xl p-4 border border-emerald-200 mb-4"
 					>
 						<label class="flex items-start gap-3 cursor-pointer">
@@ -833,7 +833,16 @@
 					</div>
 
 					<!-- Regular Payment Methods (only for non-credit sales and not adding to customer credit) -->
-					<div v-if="!isOriginalCreditSale && !addToCustomerCredit">
+					<div v-if="strictRefund" class="rounded-xl border border-blue-200 bg-blue-50 p-4 space-y-3">
+						<h4 class="font-semibold">{{ __("Original Payment Methods") }}</h4>
+						<p class="text-sm">{{ __("Refunds follow the original payment split. Partial returns are allocated proportionally, taking previous refunds into account.") }}</p>
+						<p v-if="refundPolicyLoading">{{ __("Checking refund balances...") }}</p>
+						<p v-if="refundPolicyError" class="text-red-600" role="alert">{{ refundPolicyError }}</p>
+						<div v-for="payment in refundPayments" :key="payment.mode_of_payment" class="flex justify-between font-semibold">
+							<span>{{ payment.mode_of_payment }}</span><span>{{ formatCurrency(payment.amount) }}</span>
+						</div>
+					</div>
+					<div v-if="!strictRefund && !isOriginalCreditSale && !addToCustomerCredit">
 						<div
 							class="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-3 gap-2"
 						>
@@ -1200,6 +1209,7 @@ import {
 	formatCurrency as formatCurrencyUtil,
 	roundCurrency,
 } from "@/utils/currency";
+import { call } from "@/utils/apiWrapper";
 import { getInvoiceStatusColor } from "@/utils/invoice";
 import { Button, Dialog, FeatherIcon, createResource } from "frappe-ui";
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
@@ -1246,6 +1256,32 @@ const returnItems = ref([]);
 const returnReason = ref("");
 const paymentMethods = ref([]);
 const refundPayments = ref([]);
+const strictRefund = ref(false);
+const refundPolicyLoading = ref(false);
+const refundPolicyError = ref("");
+let refundRequest = 0;
+
+async function refreshStrictRefund() {
+	if (!strictRefund.value || !originalInvoice.value) return;
+	const request = ++refundRequest;
+	refundPolicyLoading.value = true;
+	refundPolicyError.value = "";
+	refundPayments.value = [];
+	try {
+		const result = await call("avenue88_custom.api.original_refunds.get_refund_allocation", {
+			invoice_name: originalInvoice.value.name,
+			pos_profile: props.posProfile,
+			return_amount: returnTotal.value,
+		});
+		if (request !== refundRequest) return;
+		if (!result.enabled) throw new Error(__("Refund policy changed. Reopen the return."));
+		refundPayments.value = result.payments;
+	} catch (error) {
+		if (request === refundRequest) refundPolicyError.value = error.message || __("Unable to verify original refund balances. Reconnect and try again.");
+	} finally {
+		if (request === refundRequest) refundPolicyLoading.value = false;
+	}
+}
 const invoiceList = ref([]);
 const invoiceListFilter = ref("");
 const itemSearchFilter = ref("");
@@ -1367,6 +1403,7 @@ const fetchInvoiceResource = createResource({
 
 			// The API returns original invoice data in _original_invoice for reference
 			const origInvoice = data._original_invoice || {};
+			strictRefund.value = Boolean(origInvoice.custom_avenue88_original_refunds);
 
 			// Filter items that still have quantity available for return.
 			// The API calculates remaining_qty by subtracting previously returned quantities.
@@ -1669,6 +1706,7 @@ const paymentSelectStyle = {
 const canCreateReturn = computed(() => {
 	const hasSelectedItems = selectedItems.value.length > 0;
 	if (!hasSelectedItems || !hasOpenShift.value) return false;
+	if (strictRefund.value) return !refundPolicyLoading.value && !refundPolicyError.value;
 	// Credit sale returns and "add to customer credit" returns don't need payment validation
 	if (isOriginalCreditSale.value || addToCustomerCredit.value) return true;
 
@@ -1749,6 +1787,7 @@ watch(normalizedSearchTerm, (searchTerm) => {
 
 // Auto-populate payment amount when return total changes (single payment only)
 watch(returnTotal, (newTotal) => {
+	if (strictRefund.value) { refreshStrictRefund(); return; }
 	if (!returnModal.visible || !showDialog.value || isOriginalCreditSale.value) return;
 	if (refundPayments.value.length !== 1 || newTotal <= 0) return;
 
@@ -1842,6 +1881,7 @@ function removePaymentRow(paymentIndex) {
  * value, so this remap also ensures the dropdown works correctly.
  */
 function initializePaymentsFromInvoice() {
+	if (strictRefund.value) { addToCustomerCredit.value = false; refreshStrictRefund(); return; }
 	if (isOriginalCreditSale.value) {
 		refundPayments.value = [];
 		return;
@@ -2015,6 +2055,7 @@ function decrementReturnQuantity(item) {
 }
 
 async function handleCreateReturn() {
+	if (strictRefund.value && !isSubmitting.value) await refreshStrictRefund();
 	if (!canCreateReturn.value || isSubmitting.value) return;
 	if (!hasOpenShift.value) {
 		const message = __("Open a shift before creating a return invoice.");
@@ -2154,6 +2195,10 @@ function resetForm() {
 
 	// Reset payment tracking state
 	isOriginalCreditSale.value = false;
+	strictRefund.value = false;
+	refundRequest++;
+	refundPolicyLoading.value = false;
+	refundPolicyError.value = "";
 	isPartiallyPaid.value = false;
 	originalPaidAmount.value = 0;
 	originalOutstandingAmount.value = 0;

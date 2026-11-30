@@ -626,7 +626,7 @@ def _build_item_base_conditions(pos_profile_doc, item_group=None):
 	conditions = [
 		"disabled = 0",
 		"is_sales_item = 1",
-		"IFNULL(variant_of, '') = ''",
+		"IFNULL(has_variants, 0) = 0",
 	]
 	params = []
 
@@ -973,13 +973,11 @@ def get_items(pos_profile, search_term=None, item_group=None, start=0, limit=20)
 		filters = {
 			"disabled": 0,
 			"is_sales_item": 1,  # Only show items with "Allow Sales" enabled
-			"variant_of": ["is", "not set"],  # Exclude items that are variants of a template
+			"has_variants": 0,  # Show sellable variants and standalone items; exclude templates
 		}
 
-		# IMPORTANT: Filtering logic explained:
-		# - Template items (has_variants=1) are shown → users select variants via dialog
-		# - Regular items (has_variants=0, variant_of is null) are shown → direct add to cart
-		# - Variant items (has_variants=0, variant_of is not null) are HIDDEN from main list
+		# Inventory and selling prices belong to leaf items. Show variants directly
+		# alongside standalone items, and keep parent templates out of the catalog.
 
 		# Add company filter - show items for specific company + global items (empty company)
 		# Global items (custom_company is empty) are available to all companies

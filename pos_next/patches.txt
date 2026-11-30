@@ -6,3 +6,7 @@
 # Patches added in this section will be executed after doctypes are migrated
 pos_next.patches.v1_7_0.reinstall_workspace
 pos_next.patches.avenue88_offline_invoice_id
+# Avenue88: retain the existing custom_company fields and values.
+pos_next.patches.v2_4_0.rehome_auth_gate_to_pos_next
+pos_next.patches.v2_3_0.enable_posa_allow_cancel_pos_expense
+pos_next.patches.v2_4_0.rename_locations_doctypes

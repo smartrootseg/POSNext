@@ -1,31 +1,39 @@
-import { deleteDraft, getDraftsCount, saveDraft, getAllDrafts, updateDraft } from "@/utils/draftManager"
-import { useToast } from "@/composables/useToast"
-import { defineStore } from "pinia"
-import { ref } from "vue"
+import {
+	deleteDraft,
+	getDraftsCount,
+	saveDraft,
+	getAllDrafts,
+	updateDraft,
+} from "@/utils/draftManager";
+import { useToast } from "@/composables/useToast";
+import { useSerialNumberStore } from "@/stores/serialNumber";
+import { defineStore } from "pinia";
+import { ref } from "vue";
 
 export const usePOSDraftsStore = defineStore("posDrafts", () => {
 	// Use custom toast
-	const { showSuccess, showError, showWarning } = useToast()
+	const { showSuccess, showError, showWarning } = useToast();
+	const serialStore = useSerialNumberStore();
 
 	// State
-	const draftsCount = ref(0)
-	const drafts = ref([])
+	const draftsCount = ref(0);
+	const drafts = ref([]);
 
 	// Actions
 	async function updateDraftsCount() {
 		try {
-			draftsCount.value = await getDraftsCount()
+			draftsCount.value = await getDraftsCount();
 		} catch (error) {
-			console.error("Error getting drafts count:", error)
+			console.error("Error getting drafts count:", error);
 		}
 	}
 
 	async function loadDrafts() {
 		try {
-			drafts.value = await getAllDrafts()
-			draftsCount.value = drafts.value.length
+			drafts.value = await getAllDrafts();
+			draftsCount.value = drafts.value.length;
 		} catch (error) {
-			console.error("Error loading drafts:", error)
+			console.error("Error loading drafts:", error);
 		}
 	}
 
@@ -35,10 +43,11 @@ export const usePOSDraftsStore = defineStore("posDrafts", () => {
 		posProfile,
 		appliedOffers = [],
 		draftId = null,
+		appliedCoupon = null
 	) {
 		if (invoiceItems.length === 0) {
-			showWarning(__("Cannot save an empty cart as draft"))
-			return null
+			showWarning(__("Cannot save an empty cart as draft"));
+			return null;
 		}
 
 		try {
@@ -47,51 +56,69 @@ export const usePOSDraftsStore = defineStore("posDrafts", () => {
 				customer: customer,
 				items: invoiceItems,
 				applied_offers: appliedOffers, // Save applied offers
-			}
+				// Scoped coupons live on the lines; the coupon must travel with them.
+				applied_coupon: appliedCoupon?.line_level ? appliedCoupon : null,
+			};
 
-			let savedDraft
+			let savedDraft;
 			if (draftId) {
-				savedDraft = await updateDraft(draftId, draftData)
+				savedDraft = await updateDraft(draftId, draftData);
 			} else {
-				savedDraft = await saveDraft(draftData)
+				savedDraft = await saveDraft(draftData);
 			}
 
-			await loadDrafts() // Refresh drafts list and count
+			await loadDrafts(); // Refresh drafts list and count
 
-			showSuccess(__("Invoice saved as draft successfully"))
+			showSuccess(__("Invoice held"));
 
-			return savedDraft
+			return savedDraft;
 		} catch (error) {
-			console.error("Error saving draft:", error)
-			showError(__("Failed to save draft"))
-			return null
+			console.error("Error saving draft:", error);
+			showError(__("Failed to save draft"));
+			return null;
 		}
 	}
 
 	async function loadDraft(draft) {
 		try {
-			showSuccess(__("Draft invoice loaded successfully"))
+			showSuccess(__("Held invoice opened"));
 
 			return {
 				items: draft.items || [],
 				customer: draft.customer,
 				applied_offers: draft.applied_offers || [], // Restore applied offers
-			}
+				applied_coupon: draft.applied_coupon || null,
+			};
 		} catch (error) {
-			console.error("Error loading draft:", error)
-			showError(__("Failed to load draft"))
-			throw error
+			console.error("Error loading draft:", error);
+			showError(__("Failed to load draft"));
+			throw error;
 		}
 	}
 
-	async function deleteDraftById(draftId) {
+	// Return a parked draft's serials to the offline cache
+	function returnDraftSerials(draft) {
+		for (const item of draft?.items || []) {
+			if (item.has_serial_no && item.serial_no) {
+				serialStore.returnSerials(item.item_code, item.serial_no);
+			}
+		}
+	}
+
+	/**
+	 * @param {{ returnSerials?: boolean }} [options]
+	 *   true when the user discards the draft; false (default) after the draft was sold
+	 */
+	async function deleteDraftById(draftId, { returnSerials = false } = {}) {
 		try {
-			await deleteDraft(draftId)
-			await loadDrafts() // Refresh drafts list and count
-			showSuccess(__("Draft deleted successfully"))
+			const draft = drafts.value.find((d) => d.draft_id === draftId);
+			await deleteDraft(draftId);
+			if (returnSerials) returnDraftSerials(draft);
+			await loadDrafts(); // Refresh drafts list and count
+			showSuccess(__("Draft deleted successfully"));
 		} catch (error) {
-			console.error("Error deleting draft:", error)
-			showError(__("Failed to delete draft"))
+			console.error("Error deleting draft:", error);
+			showError(__("Failed to delete draft"));
 		}
 	}
 
@@ -106,5 +133,6 @@ export const usePOSDraftsStore = defineStore("posDrafts", () => {
 		saveDraftInvoice,
 		loadDraft,
 		deleteDraft: deleteDraftById,
-	}
-})
+		returnDraftSerials,
+	};
+});

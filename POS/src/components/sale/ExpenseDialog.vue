@@ -240,14 +240,14 @@
 											<label
 												class="block text-start text-sm font-medium text-gray-700 mb-2"
 											>
-												{{ __("Expense Account") }}
+												{{ __("Expense Type") }}
 												<span class="text-red-500">*</span>
 											</label>
 											<AutocompleteSelect
 												v-model="form.expense_account"
 												:options="expenseAccountOptions"
 												:loading="accountSearchLoading"
-												:placeholder="__('Search expense account...')"
+												:placeholder="__('Search expense type...')"
 												:min-search-length="0"
 												icon="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"
 												required
@@ -527,9 +527,9 @@
 													<td class="px-5 py-4">
 														<p
 															class="truncate font-semibold text-gray-900"
-															:title="row.data?.expense_account"
+															:title="expenseChoiceLabel(row.data?.expense_account)"
 														>
-															{{ row.data?.expense_account || "—" }}
+															{{ expenseChoiceLabel(row.data?.expense_account) }}
 														</p>
 														<p
 															v-if="row.error"
@@ -1204,10 +1204,15 @@ const expenseAccountOptions = computed(() => {
 
 	return accounts.map((account) => ({
 		label: account.account_name || account.name,
-		subtitle: account.account_name ? account.name : "",
+		subtitle: account.account_name && !account.is_expense_type ? account.name : "",
 		value: account.name,
 	}));
 });
+
+function expenseChoiceLabel(value) {
+	return cachedExpenseAccounts.value.find(choice => choice.name === value)?.account_name ||
+		(value?.startsWith("pos-expense-type:") ? __("Expense Type") : value) || "—";
+}
 
 const paymentMethodOptions = computed(() =>
 	(dialogPayload.value?.payment_methods || []).map((method) => ({

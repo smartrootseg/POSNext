@@ -47,7 +47,7 @@ def get_expense_dialog_data(pos_profile, pos_opening_shift):
 	from frappe.core.api.file import get_max_file_size
 
 	return {
-		"expense_accounts": get_expense_accounts(company, pos_profile=pos_profile),
+		"expense_accounts": get_expense_choices(company, pos_profile),
 		"payment_methods": get_cash_payment_methods(pos_profile),
 		"expenses": get_pos_expenses(pos_opening_shift),
 		"company_currency": company_currency,
@@ -65,7 +65,7 @@ def search_expense_accounts(pos_profile, pos_opening_shift, txt=None):
 	"""Server-side expense account search for the POS dialog."""
 	validate_pos_expense_enabled(pos_profile)
 	shift = validate_open_shift(pos_opening_shift, pos_profile)
-	return get_expense_accounts(shift.company, txt=txt, pos_profile=pos_profile)
+	return get_expense_choices(shift.company, pos_profile, txt=txt)
 
 
 PENDING_EXPENSE_TIMEOUT_MINUTES = 5
@@ -114,7 +114,10 @@ def create_pos_expense(
 		validate_pos_expense_enabled(pos_profile)
 		shift = validate_open_shift(pos_opening_shift, pos_profile)
 		validate_expense_amount(amount, pos_profile, pos_opening_shift)
+		expense_account, expense_type = resolve_expense_choice(expense_account, pos_profile)
 		validate_expense_account(expense_account, shift.company, pos_profile=pos_profile)
+		if expense_type:
+			remarks = f"{expense_type}: {remarks}"
 		payment_account = validate_mode_of_payment(mode_of_payment, pos_profile, shift.company)
 		if employee:
 			validate_employee(employee, shift.company)
@@ -792,6 +795,54 @@ def get_pos_expense_cancel_roles(pos_profile):
 		filters={"parent": pos_profile, "parenttype": "POS Profile"},
 		pluck="role",
 	)
+
+
+EXPENSE_TYPE_PREFIX = "pos-expense-type:"
+
+
+def get_named_expense_types(pos_profile):
+	return [
+		row for row in frappe.get_all(
+			"POS Profile Expense Account",
+			filters={"parent": pos_profile, "parenttype": "POS Profile",
+			         "parentfield": "posa_allowed_expense_accounts"},
+			fields=["name", "expense_type", "account"],
+			order_by="idx asc",
+		)
+		if (row.expense_type or "").strip()
+	]
+
+
+def get_expense_choices(company, pos_profile, txt=None):
+	types = get_named_expense_types(pos_profile)
+	if not types:
+		return get_expense_accounts(company, txt=txt, pos_profile=pos_profile)
+
+	eligible = {
+		row.name for row in frappe.get_all(
+			"Account",
+			filters={"name": ["in", [row.account for row in types if row.account]],
+			         "company": company, "disabled": 0, "is_group": 0, "root_type": "Expense"},
+			fields=["name"],
+		)
+	}
+	query = (txt or "").strip().casefold()
+	return [
+		{"name": EXPENSE_TYPE_PREFIX + row.name, "account_name": row.expense_type.strip(),
+		 "is_expense_type": True}
+		for row in types
+		if row.account in eligible and query in row.expense_type.strip().casefold()
+	][:EXPENSE_ACCOUNT_PAGE_LENGTH]
+
+
+def resolve_expense_choice(choice, pos_profile):
+	types = get_named_expense_types(pos_profile)
+	if not types and not (choice or "").startswith(EXPENSE_TYPE_PREFIX):
+		return choice, None
+	for row in types:
+		if choice == EXPENSE_TYPE_PREFIX + row.name:
+			return row.account, row.expense_type.strip()
+	frappe.throw(_("Select an expense type configured for this POS Profile."))
 
 
 def get_allowed_expense_account_names(pos_profile):

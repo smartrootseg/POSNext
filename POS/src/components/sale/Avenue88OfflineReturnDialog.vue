@@ -356,7 +356,16 @@
 								</div>
 
 								<!-- Regular Payment Methods (only for non-credit sales) -->
-								<div v-if="!isOriginalCreditSale">
+								<div v-if="props.enforceOriginalRefunds" class="bg-blue-50 rounded-xl p-4 mb-4">
+									<h4 class="font-bold">{{ __('Original Payment Methods') }}</h4>
+									<p class="text-xs">{{ __('Refund methods are locked to the cached original payment allocation. ERPNext checks current balances again when this return syncs.') }}</p>
+									<p v-if="originalRefundQuote.error" class="text-red-600">{{ __(originalRefundQuote.error) }}</p>
+									<div v-for="payment in originalRefundQuote.payments" :key="payment.mode_of_payment" class="flex justify-between mt-2">
+										<span>{{ payment.mode_of_payment }}</span><strong>{{ formatCurrency(payment.amount) }}</strong>
+									</div>
+									<p v-if="!originalRefundQuote.error && !originalRefundQuote.payments.length">{{ __('No payment refund. The return adjusts the credit balance.') }}</p>
+								</div>
+								<div v-if="!isOriginalCreditSale && !props.enforceOriginalRefunds">
 								<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-3 gap-2">
 									<label class="text-sm font-medium text-gray-700 text-start">
 										{{ __('Refund Payment Methods') }}
@@ -569,6 +578,7 @@ import { formatCurrency as formatCurrencyUtil } from "@/utils/currency"
 import { getInvoiceStatusColor } from "@/utils/invoice"
 import { Button, Dialog, Input, createResource } from "frappe-ui"
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue"
+import { quoteOriginalRefund } from "@/utils/avenue88_original_refunds.mjs"
 import TranslatedHTML from "../common/TranslatedHTML.vue"
 
 const { showSuccess, showError, showWarning } = useToast()
@@ -765,7 +775,7 @@ function buildReturnInvoice() {
 			// Link to original invoice item for proper return tracking
 			sales_invoice_item: item.name, // Reference to the original Sales Invoice Item
 		})),
-		payments: refundPayments.value.map(payment => ({
+		payments: (props.enforceOriginalRefunds ? originalRefundQuote.value.payments : refundPayments.value).map(payment => ({
 			mode_of_payment: payment.mode_of_payment,
 			amount: -Math.abs(payment.amount), // Negative for refunds
 		})),
@@ -866,9 +876,22 @@ const returnTotal = computed(() => {
 	}, 0)
 })
 
+const originalRefundQuote = computed(() => {
+	if (!props.enforceOriginalRefunds) return { payments: [] }
+	try {
+		return { payments: quoteOriginalRefund(
+			originalInvoice.value?.avenue88_original_refund_context,
+			Math.round(returnTotal.value * 100), originalInvoice.value?.name, props.posProfile,
+		) }
+	} catch (error) {
+		return { payments: [], error: error.message }
+	}
+})
+
 // For partially paid invoices, calculate the proportional refundable amount
 const maxRefundableAmount = computed(() => {
 	if (!originalInvoice.value) return 0
+	if (props.enforceOriginalRefunds) return originalRefundQuote.value.payments.reduce((sum, p) => sum + p.amount, 0)
 
 	// For fully paid invoices, refund up to return total
 	if (!isPartiallyPaid.value && !isOriginalCreditSale.value) {
@@ -912,6 +935,7 @@ const canCreateReturn = computed(() => {
 		return false
 	}
 	const hasSelectedItems = selectedItems.value.length > 0
+	if (props.enforceOriginalRefunds) return hasSelectedItems && !originalRefundQuote.value.error
 
 	// For credit sales (Pay on Account), no payment validation needed
 	// The return will simply reverse the A/R entry
@@ -1131,6 +1155,7 @@ async function openReturnModal(invoice) {
 	}
 	fetchInvoiceResource.fetch({
 		invoice_name: invoice.name,
+		pos_profile: props.posProfile,
 	})
 	returnModal.visible = true
 }
@@ -1206,10 +1231,6 @@ function decrementQty(item) {
 }
 
 async function handleCreateReturn() {
-	if (props.enforceOriginalRefunds) {
-		showWarning(__("Reconnect before returning this invoice. Original payment balances must be checked online."));
-		return;
-	}
 	if (isAuthorizationRequired("Sales Invoice Return")) {
 		showWarning(__("Reconnect to obtain authorization before processing this return."));
 		return;

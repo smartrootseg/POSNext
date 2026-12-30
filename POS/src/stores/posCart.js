@@ -2398,8 +2398,10 @@ export const usePOSCartStore = defineStore("posCart", () => {
 	 * @param {boolean} force - If true, process even if cart hash matches
 	 */
 	async function processOffersInternal(signal = null, generation = 0, force = false) {
-		// Check cancellation early
-		if (signal?.aborted) return;
+		// Avenue88 quotes own pricing on enabled profiles. The upstream offer
+		// cleanup otherwise mistakes their discounts for orphaned rules and clears them.
+		// Recheck after each await as a profile can change while a request is pending.
+		if (signal?.aborted || usePOSShiftStore().currentProfile?.custom_avenue88_promotions_enabled) return;
 
 		// Check if this operation is stale (cart changed since this was queued)
 		if (generation > 0 && generation < cartGeneration) {
@@ -2428,7 +2430,7 @@ export const usePOSCartStore = defineStore("posCart", () => {
 		await offersStore.ensureOffersFetched(profileName);
 
 		// Check cancellation after fetch
-		if (signal?.aborted) return;
+		if (signal?.aborted || usePOSShiftStore().currentProfile?.custom_avenue88_promotions_enabled) return;
 
 		// One-time-per-customer eligibility depends on async context (server
 		// redemptions + identified flag). Await here so we never evaluate offers
@@ -2441,7 +2443,7 @@ export const usePOSCartStore = defineStore("posCart", () => {
 		]);
 
 		// Check cancellation after one-time context fetch
-		if (signal?.aborted) return;
+		if (signal?.aborted || usePOSShiftStore().currentProfile?.custom_avenue88_promotions_enabled) return;
 
 		// Generate current cart hash
 		const currentHash = generateCartHash();
@@ -2604,7 +2606,7 @@ export const usePOSCartStore = defineStore("posCart", () => {
 			offerProcessingState.value.lastProcessedAt = Date.now();
 			offerProcessingState.value.retryCount = 0;
 		} catch (error) {
-			if (signal?.aborted) return;
+			if (signal?.aborted || usePOSShiftStore().currentProfile?.custom_avenue88_promotions_enabled) return;
 			console.error("Error in offer synchronization:", error);
 			offerProcessingState.value.error = error.message;
 		}

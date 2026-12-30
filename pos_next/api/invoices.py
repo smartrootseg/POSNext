@@ -2614,7 +2614,7 @@ def check_invoice_return_validity(invoice_name):
 
 
 @frappe.whitelist()
-def get_invoice_for_return(invoice_name):
+def get_invoice_for_return(invoice_name, pos_profile=None):
 	"""Get invoice with return tracking - calculates remaining qty for each item.
 	Also validates return validity period based on POS Settings.
 
@@ -2693,6 +2693,11 @@ def get_invoice_for_return(invoice_name):
 			updated_items.append(item_copy)
 
 	invoice_dict["items"] = updated_items
+	if "avenue88_custom" in frappe.get_installed_apps():
+		from avenue88_custom.api.original_refunds import get_refund_snapshot
+		invoice_dict["avenue88_original_refund_context"] = get_refund_snapshot(
+			invoice_name, pos_profile or invoice.pos_profile
+		)
 	return invoice_dict
 
 
@@ -3904,7 +3909,7 @@ def get_offline_return_invoices(pos_profile):
     result = []
     for name in invoices:
         try:
-            invoice = get_invoice_for_return(name)
+            invoice = get_invoice_for_return(name, pos_profile=pos_profile)
         except frappe.PermissionError:
             continue
         if invoice.get("items"):
@@ -3912,7 +3917,7 @@ def get_offline_return_invoices(pos_profile):
                 key: invoice.get(key) for key in (
                     "name", "pos_profile", "docstatus", "is_return", "status", "customer", "customer_name",
                     "company", "posting_date", "grand_total", "paid_amount", "outstanding_amount",
-                    "custom_avenue88_promotion_groups",
+                    "custom_avenue88_promotion_groups", "avenue88_original_refund_context",
                 )
             } | {
                 "items": [{key: row.get(key) for key in (

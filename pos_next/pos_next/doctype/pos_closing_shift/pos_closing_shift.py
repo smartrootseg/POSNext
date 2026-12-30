@@ -442,28 +442,10 @@ def _process_invoice(invoice, invoice_field, company_currency, cash_mode, paymen
 	base_grand_total = get_base_value(invoice, "grand_total", "base_grand_total", conversion_rate)
 	base_net_total = get_base_value(invoice, "net_total", "base_net_total", conversion_rate)
 
-	# Credit returns with no payment rows were added to customer credit —
-	# no money entered or left the drawer.  Skip entirely.
-	if is_return and not invoice.payments:
-		return frappe._dict(
-			{
-				invoice_field: invoice.name,
-				"posting_date": invoice.posting_date,
-				"grand_total": 0,
-				"transaction_currency": invoice.get("currency") or company_currency,
-				"transaction_amount": flt(invoice.get("grand_total")),
-				"customer": invoice.customer,
-				"is_return": is_return,
-				"return_against": invoice.get("return_against"),
-				"collected_amount": 0,
-				"outstanding_amount": 0,
-			}
-		)
-
 	# Money actually collected on this sale, in company currency.  A pure
 	# Pay-on-Account credit sale has paid_amount == 0; a partial sale carries
-	# only its cash/card down-payment.  Returns keep the full (signed) amount —
-	# the return branch already reflects real refunds via payment rows.
+	# only its cash/card down-payment. Returns use their signed payment amount,
+	# including zero for credit notes and the paid portion for partial sales.
 	# paid_amount is the raw tendered total, so change given back to the
 	# customer (e.g. a $20 bill on a $15.50 sale) must be netted out — it
 	# never stayed in the drawer.
@@ -474,14 +456,15 @@ def _process_invoice(invoice, invoice_field, company_currency, cash_mode, paymen
 	# replacing them: grand_total / net_total / taxes stay invoiced so they
 	# keep tying to the GL and to every existing report, while
 	# collected_amount / outstanding_total answer "what is in the drawer".
-	collected = base_grand_total if is_return else base_paid
-	outstanding = 0 if is_return else (base_grand_total - base_paid)
+	collected = base_paid
+	outstanding = base_grand_total - base_paid
 
 	# Build transaction record
 	transaction = frappe._dict(
 		{
 			invoice_field: invoice.name,
 			"posting_date": invoice.posting_date,
+			"posting_time": invoice.get("posting_time"),
 			"grand_total": base_grand_total,
 			"transaction_currency": invoice.get("currency") or company_currency,
 			"transaction_amount": flt(invoice.get("grand_total")),
@@ -667,7 +650,7 @@ def make_closing_shift_from_opening(opening_shift):
 			{
 				k: v
 				for k, v in txn.items()
-				if k not in ("is_return", "return_against", "collected_amount", "outstanding_amount")
+				if k not in ("is_return", "return_against", "collected_amount", "outstanding_amount", "posting_time")
 			}
 			for txn in pos_transactions
 		],

@@ -1186,7 +1186,10 @@ import { logger } from "@/utils/logger";
 import { canCloseShiftWithPendingExpenses } from "@/utils/shiftGuards";
 import { shouldValidateItemStock } from "@/utils/stockValidator";
 
-const showOfflineTestControl = window.location.hostname === "avenue88-testing.k.frappe.cloud"
+const showOfflineTestControl = [
+	"avenue88-testing.k.frappe.cloud",
+	"avenue88-hetzner.frappe.cloud",
+].includes(window.location.hostname)
 const offlineTestMode = ref(false)
 const changingOfflineTestMode = ref(false)
 
@@ -2246,6 +2249,7 @@ async function calculateCartPromotions() {
 			for (const [index, item] of cartStore.invoiceItems.entries()) {
 				item.discount_percentage = 0
 				item.discount_amount = (discounts.get(index) || 0) / 100
+				item.discount_source = item.discount_amount > 0 ? "auto_discount" : ""
 				cartStore.recalculateItem(item)
 			}
 			cartStore.rebuildIncrementalCache()

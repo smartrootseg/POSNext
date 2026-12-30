@@ -265,6 +265,9 @@ export const usePOSSyncStore = defineStore("posSync", () => {
 
 			if (result.success > 0) {
 				showSuccess(__("{0} document(s) synced successfully", [result.success]));
+			}
+			// Deduplicated retries also remove queue rows; refresh their open dialog.
+			if (result.success > 0 || result.skipped > 0) {
 				await loadPendingInvoices();
 			}
 

@@ -89,3 +89,10 @@ test('offline test controls remain hidden on the live site and unrelated hosts',
     assert.equal(vm.runInNewContext(expression, { window: { location: { hostname } } }), false)
   }
 })
+
+test('checkout success preserves zero and partial tender instead of labelling credit as paid', () => {
+  const expression = source.match(/const paidAmount = (paymentData\.paid_amount[^;]+);/g).map(line => line.match(/= (.*);/)[1]).find(value => value.includes('invoiceTotal'))
+  for (const [paid, expected] of [[0, 0], [1000, 1000], [2495, 2495], [undefined, 2495]]) {
+    assert.equal(vm.runInNewContext(expression, { paymentData: { paid_amount: paid }, invoiceTotal: 2495 }), expected)
+  }
+})

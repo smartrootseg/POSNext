@@ -2212,6 +2212,8 @@ async function calculateCartPromotions() {
 	checkoutPromotionQuote.value = null
 	const cartSnapshot = promotionCartSignature()
 	if (shiftStore.currentProfile?.custom_avenue88_promotions_enabled) {
+		// Stop an earlier legacy offer request before it can overwrite this quote.
+		cartStore.cancelPendingOfferProcessing()
 		try {
 			const profile = cartStore.posProfile
 			const codes = [...itemStore.allItems, ...cartStore.invoiceItems].map(item => item.item_code).filter(Boolean)

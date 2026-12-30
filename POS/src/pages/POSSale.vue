@@ -2538,7 +2538,7 @@ async function handlePaymentCompleted(paymentData) {
 
 				const invoiceName = result.name || result.message?.name || __("Unknown");
 				const invoiceTotal = result.grand_total || result.total || 0;
-				const paidAmount = paymentData.paid_amount || invoiceTotal;
+				const paidAmount = paymentData.paid_amount ?? invoiceTotal;
 
 				uiStore.showPaymentDialog = false;
 				cartStore.clearCart({ returnSerials: false });

@@ -38,12 +38,14 @@ test('cart preview applies Buy 1 Get 2, is repeatable, and clears discounts belo
   assert.equal(await context.calculateCartPromotions(), true)
   assert.equal(item.discount_amount, 3300)
   assert.equal(item.amount, 1650)
+  assert.equal(item.discount_source, "auto_discount")
   assert.equal(await context.calculateCartPromotions(), true)
   assert.equal(item.discount_amount, 3300)
   item.quantity = 2
   await context.calculateCartPromotions()
   assert.equal(item.discount_amount, 0)
   assert.equal(item.amount, 3300)
+  assert.equal(item.discount_source, "")
 })
 
 for (const group of ['Pant', 'Jeans']) test(`${group} stays excluded`, async () => {
@@ -74,4 +76,16 @@ test('offline preview uses cached promotion data', async () => {
   context.refreshPromotionCatalog = () => { throw new Error('must not fetch offline') }
   assert.equal(await context.calculateCartPromotions(), true)
   assert.equal(item.amount, 1650)
+})
+
+for (const hostname of ['avenue88-testing.k.frappe.cloud', 'avenue88-hetzner.frappe.cloud']) test(`offline test controls are available on ${hostname}`, () => {
+  const expression = source.match(/const showOfflineTestControl = ([\s\S]*?)\nconst offlineTestMode/)[1]
+  assert.equal(vm.runInNewContext(expression, { window: { location: { hostname } } }), true)
+})
+
+test('offline test controls remain hidden on the live site and unrelated hosts', () => {
+  const expression = source.match(/const showOfflineTestControl = ([\s\S]*?)\nconst offlineTestMode/)[1]
+  for (const hostname of ['pos.avenue88.store', 'example.com', 'avenue88-hetzner.frappe.cloud.example.com']) {
+    assert.equal(vm.runInNewContext(expression, { window: { location: { hostname } } }), false)
+  }
 })

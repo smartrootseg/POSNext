@@ -28,6 +28,7 @@ function toSnapshot(invoice) {
 		paid_amount: invoice.paid_amount,
 		outstanding_amount: invoice.outstanding_amount,
 		custom_avenue88_promotion_groups: invoice.custom_avenue88_promotion_groups,
+		avenue88_original_refund_context: invoice.avenue88_original_refund_context,
 		items: invoice.items.map(item => ({
 			name: item.name,
 			item_code: item.item_code,

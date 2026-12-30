@@ -154,11 +154,11 @@
 
 							<!-- On Account (invoiced but not collected) -->
 							<div
-								v-if="outstandingTotal > 0"
+								v-if="outstandingTotal !== 0"
 								class="text-start bg-amber-50 border border-amber-200 rounded-lg p-3 md:p-4"
 							>
 								<div class="text-amber-600 text-xs uppercase font-medium mb-1">
-									{{ __("On Account") }}
+									{{ outstandingTotal < 0 ? __("Credit Adjustment") : __("On Account") }}
 								</div>
 								<div
 									class="text-lg md:text-2xl font-bold text-amber-900 mb-0.5 md:mb-1 truncate"
@@ -166,7 +166,7 @@
 									{{ formatCurrency(outstandingTotal) }}
 								</div>
 								<div class="text-amber-600 text-xs">
-									{{ __("Not collected") }}
+									{{ outstandingTotal < 0 ? __("Credit balance reduced") : __("Not collected") }}
 								</div>
 							</div>
 
@@ -176,7 +176,7 @@
 								class="text-start bg-purple-50 border border-purple-200 rounded-lg p-3 md:p-4"
 							>
 								<div class="text-purple-700 text-xs uppercase font-medium mb-1">
-									{{ __("Net Cash Impact") }}
+									{{ __("Net Collected After Expenses") }}
 								</div>
 								<div
 									class="text-lg md:text-2xl font-bold text-purple-900 mb-0.5 md:mb-1 truncate"
@@ -184,7 +184,7 @@
 									{{ formatCurrency(netCashImpact) }}
 								</div>
 								<div class="text-purple-700 text-xs">
-									{{ __("Sales - Returns - Expenses") }}
+									{{ __("Collected payments - expenses") }}
 								</div>
 							</div>
 
@@ -355,7 +355,7 @@
 									>
 										<span>{{ invoice.customer }}</span>
 										<span class="text-gray-500">{{
-											formatTime(invoice.posting_date)
+											formatTime(invoice.posting_time ? `${invoice.posting_date}T${invoice.posting_time}` : invoice.posting_date)
 										}}</span>
 									</div>
 								</div>
@@ -461,7 +461,7 @@
 											<td
 												class="text-start px-6 py-4 whitespace-nowrap text-sm text-gray-500"
 											>
-												{{ formatTime(invoice.posting_date) }}
+												{{ formatTime(invoice.posting_time ? `${invoice.posting_date}T${invoice.posting_time}` : invoice.posting_date) }}
 											</td>
 											<td class="text-start px-6 py-4 whitespace-nowrap">
 												<span
@@ -1435,13 +1435,8 @@ const hasExpenses = computed(() => {
 
 const netCashImpact = computed(() => {
 	if (!closingData.value) return 0;
-	// ?? keeps sales_total=0; || would fall back to grand_total and double-count returns
-	const sales = Number.parseFloat(
-		closingData.value.sales_total ?? closingData.value.grand_total ?? 0
-	);
-	const returns = Number.parseFloat(closingData.value.returns_total || 0);
 	const expenses = Number.parseFloat(closingData.value.expenses_total || 0);
-	return sales - returns - expenses;
+	return collectedAmount.value - expenses;
 });
 
 // Count of sales invoices (non-returns)

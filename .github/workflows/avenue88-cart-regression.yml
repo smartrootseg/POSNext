@@ -1,0 +1,29 @@
+name: Avenue88 cart promotion regression
+on:
+  push:
+    branches: [avenue88-promotions]
+    paths:
+      - POS/src/stores/posCart.js
+      - POS/src/pages/POSSale.vue
+      - POS/src/composables/useInvoice.js
+      - POS/src/utils/pos_promotion_*.mjs
+      - POS/tests/avenue88CartOwnership.test.mjs
+      - .github/workflows/avenue88-cart-regression.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cart-pricing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install isolated Vue test dependency
+        run: npm install --prefix .ci-vue --ignore-scripts --no-audit --no-fund vue@3.5.13
+      - name: Verify cart quotes survive background pricing
+        env:
+          AVENUE88_TEST_VUE: ${{ github.workspace }}/.ci-vue/node_modules/vue
+        run: node --test POS/tests/avenue88CartOwnership.test.mjs

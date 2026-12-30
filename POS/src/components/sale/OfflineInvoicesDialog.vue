@@ -301,7 +301,7 @@
 				<div class="bg-gray-50 p-3 sm:p-4 rounded-lg">
 					<div class="flex justify-between mb-1 text-xs sm:text-sm">
 						<span class="text-gray-600">{{ __("Subtotal") }}</span>
-						<span>{{ formatCurrency(selectedInvoice.data.total || 0) }}</span>
+						<span>{{ formatCurrency(selectedInvoice.data.total ?? (Number(selectedInvoice.data.grand_total || 0) - Number(selectedInvoice.data.total_tax || 0) + Number(selectedInvoice.data.total_discount || 0))) }}</span>
 					</div>
 					<div
 						v-if="selectedInvoice.data.total_tax"

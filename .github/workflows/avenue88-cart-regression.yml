@@ -6,6 +6,7 @@ on:
       - POS/src/stores/posCart.js
       - POS/src/pages/POSSale.vue
       - POS/src/components/sale/InvoiceCart.vue
+      - POS/src/components/sale/PaymentDialog.vue
       - POS/src/composables/useInvoice.js
       - POS/src/utils/pos_promotion_*.mjs
       - POS/tests/avenue88CartOwnership.test.mjs

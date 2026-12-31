@@ -6,6 +6,7 @@ on:
       - pos_next/pos_next/doctype/pos_closing_shift/pos_closing_shift.py
       - POS/src/components/ShiftClosingDialog.vue
       - POS/tests/closingSummary.test.mjs
+      - POS/src/utils/shiftBalances.mjs
       - tests/test_closing_refund_totals.py
       - .github/workflows/avenue88-closing-regression.yml
   pull_request:
@@ -13,6 +14,7 @@ on:
       - pos_next/pos_next/doctype/pos_closing_shift/pos_closing_shift.py
       - POS/src/components/ShiftClosingDialog.vue
       - POS/tests/closingSummary.test.mjs
+      - POS/src/utils/shiftBalances.mjs
       - tests/test_closing_refund_totals.py
 permissions:
   contents: read

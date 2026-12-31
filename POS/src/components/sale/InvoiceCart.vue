@@ -1609,15 +1609,18 @@
 				</div>
 			</div>
 
-			<button
-				v-if="promotionsEnabled && items.length > 0"
-				type="button"
-				@click="$emit('calculate-promotions')"
-				:disabled="calculatingPromotions"
-				class="w-full mb-2 py-2 px-3 rounded-lg font-semibold text-xs text-green-800 bg-green-50 border border-green-300 hover:bg-green-100 disabled:opacity-50 touch-manipulation"
-			>
-				{{ calculatingPromotions ? __('Calculating promotions…') : __('Calculate promotions') }}
-			</button>
+			<div v-if="promotionsEnabled && items.length > 0" class="mb-2 text-xs" aria-live="polite">
+				<p v-if="calculatingPromotions" role="status" class="text-green-800">
+					{{ __("Updating promotions…") }}
+				</p>
+				<div v-else-if="promotionError" role="alert" class="text-red-700">
+					<p>{{ promotionError }}</p>
+					<button type="button" @click="$emit('calculate-promotions')" class="mt-1 underline">
+						{{ __("Retry promotions") }}
+					</button>
+				</div>
+				<p v-else class="text-green-800">{{ __("Promotions calculated automatically") }}</p>
+			</div>
 
 			<!-- Grand Total -->
 			<div class="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg p-2.5 mb-1.5">
@@ -1639,10 +1642,10 @@
 				<button
 					type="button"
 					@click="handleProceedToPayment"
-					:disabled="items.length === 0"
+					:disabled="items.length === 0 || calculatingPromotions"
 					:class="[
 						'flex-1 py-2.5 px-3 rounded-lg font-bold text-xs text-white transition-all flex items-center justify-center touch-manipulation',
-						items.length === 0
+						items.length === 0 || calculatingPromotions
 							? 'bg-gray-300 cursor-not-allowed'
 							: 'bg-blue-600 hover:bg-blue-700 active:bg-blue-800 shadow-lg hover:shadow-xl active:scale-[0.98]',
 					]"
@@ -1798,6 +1801,7 @@ const props = defineProps({
 	posProfile: String,
 	promotionsEnabled: Boolean,
 	calculatingPromotions: Boolean,
+	promotionError: String,
 	company: String,
 	currency: {
 		type: String,

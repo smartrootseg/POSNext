@@ -621,17 +621,13 @@
 											>
 										</div>
 										<div class="text-xs text-gray-500 mt-0.5">
-											{{ formatCurrency(item.rate || item.price_list_rate) }}
-											× {{ item.qty || item.quantity }}
+											{{ formatCurrency(summaryItemRate(item)) }}
+											× {{ summaryItemQuantity(item) }}
 										</div>
 									</div>
 									<div class="text-sm font-semibold text-gray-900 text-end">
 										{{
-											formatCurrency(
-												item.amount ||
-													(item.qty || item.quantity) *
-														(item.rate || item.price_list_rate)
-											)
+											formatCurrency(summaryItemAmount(item))
 										}}
 									</div>
 								</div>
@@ -3600,6 +3596,22 @@ function completePayment() {
 	emit("payment-completed", paymentData);
 
 	show.value = false;
+}
+
+// Display the actual discounted line values, including explicit zero/free amounts.
+function summaryItemQuantity(item) {
+	return item.qty ?? item.quantity ?? 0;
+}
+
+function summaryItemAmount(item) {
+	return item.amount ?? summaryItemQuantity(item) * (item.rate ?? item.price_list_rate ?? 0);
+}
+
+function summaryItemRate(item) {
+	const quantity = summaryItemQuantity(item);
+	return item.amount != null && quantity !== 0
+		? item.amount / quantity
+		: (item.rate ?? item.price_list_rate ?? 0);
 }
 
 function formatCurrency(amount) {

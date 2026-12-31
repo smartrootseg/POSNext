@@ -476,6 +476,11 @@ def _process_invoice(invoice, invoice_field, company_currency, cash_mode, paymen
 			# the closing dialog badge.
 			"collected_amount": collected,
 			"outstanding_amount": outstanding,
+			# Current receivable is display-only; cash-basis shift totals stay historical.
+			"remaining_outstanding_amount": 0 if is_return else max(0, (
+				get_base_value(invoice, "outstanding_amount", conversion_rate=conversion_rate)
+				if invoice.get("outstanding_amount") not in (None, "") else outstanding
+			)),
 		}
 	)
 
@@ -650,7 +655,7 @@ def make_closing_shift_from_opening(opening_shift):
 			{
 				k: v
 				for k, v in txn.items()
-				if k not in ("is_return", "return_against", "collected_amount", "outstanding_amount", "posting_time")
+				if k not in ("is_return", "return_against", "collected_amount", "outstanding_amount", "remaining_outstanding_amount", "posting_time")
 			}
 			for txn in pos_transactions
 		],

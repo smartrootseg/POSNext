@@ -287,3 +287,39 @@ test("clearing the cart while a quote is pending prevents its late result from r
     assert.equal(f.context.calculatingPromotions.value, false);
   } finally { f.cleanup(); }
 });
+
+const paymentSource = readFileSync(new URL("../src/components/sale/PaymentDialog.vue", import.meta.url), "utf8");
+const summaryContext = vm.createContext({});
+vm.runInContext(section(paymentSource, "function summaryItemQuantity(item)", "function formatCurrency(amount)"), summaryContext);
+
+for (const offline of [false, true]) {
+  test(`payment summary preserves free lines and matches the ${offline ? "offline" : "online"} mixed-basket quote`, async () => {
+    const f = fixture({ offline, prices: [2495, 1995, 2250] });
+    try {
+      await f.settle();
+      const rows = f.invoiceItems.value;
+      assert.equal(rows.reduce((sum, row) => sum + summaryContext.summaryItemAmount(row), 0), f.total());
+      assert.equal(f.total(), 2495);
+      assert.equal(rows.filter(row => row.amount === 0).length, 2);
+      for (const row of rows.filter(row => row.amount === 0)) {
+        assert.ok(row.price_list_rate > 0);
+        assert.equal(summaryContext.summaryItemRate(row), 0);
+        assert.equal(summaryContext.summaryItemAmount(row), 0);
+      }
+    } finally { f.cleanup(); }
+  });
+}
+
+test("payment summary handles explicit zero, discounted quantities, returns and missing legacy values", () => {
+  for (const [row, rate, amount] of [
+    [{ qty: 1, rate: 0, price_list_rate: 1995 }, 0, 0],
+    [{ quantity: 1, amount: 0, rate: 1995, price_list_rate: 1995 }, 0, 0],
+    [{ quantity: 2, amount: 2495, rate: 2495 }, 1247.5, 2495],
+    [{ qty: -1, amount: -2495, rate: 2495 }, 2495, -2495],
+    [{ qty: 2, price_list_rate: 300 }, 300, 600],
+    [{ qty: 0, quantity: 3, rate: 300 }, 300, 0],
+  ]) {
+    assert.equal(summaryContext.summaryItemRate(row), rate);
+    assert.equal(summaryContext.summaryItemAmount(row), amount);
+  }
+});

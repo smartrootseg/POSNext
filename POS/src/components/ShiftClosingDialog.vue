@@ -15,6 +15,11 @@
 				</div>
 
 				<div v-else-if="closingData" class="flex flex-col gap-3 md:gap-6">
+					<div v-if="offlinePreview || hasPendingDocuments" class="p-3 bg-amber-50 text-amber-900 rounded text-sm">
+						<p>{{ offlinePreview ? __("Offline shift preview") : __("Pending documents") }}</p>
+						<p>{{ __("Cached totals exclude pending documents. Reconnect and sync before closing the shift.") }}</p>
+						<p v-if="offlinePreview && previewCachedAt">{{ __("Cached: {0}", [formatDateTime(previewCachedAt)]) }}</p>
+					</div>
 					<!-- Idle Warning -->
 					<div
 						v-if="showIdleWarning"
@@ -318,8 +323,16 @@
 											>
 												{{ __("Return") }}
 											</span>
-											<span
-												v-else-if="invoice.outstanding_amount > 0"
+											<span v-else-if="hasPendingReturn(invoice)"
+													class="px-2 py-1 text-xs font-medium bg-amber-100 text-amber-800 rounded">
+													{{ __("Return pending sync") }}
+												</span>
+												<span v-else-if="isCreditSettled(invoice)"
+													class="px-2 py-1 text-xs font-medium bg-green-100 text-green-800 rounded">
+													{{ __("Credit settled") }}
+												</span>
+												<span
+												v-else-if="remainingBalance(invoice) > 0 && !hasPendingReturn(invoice)"
 												class="px-1.5 py-0.5 text-xs font-medium bg-amber-100 text-amber-800 rounded"
 											>
 												{{
@@ -341,12 +354,12 @@
 										</span>
 									</div>
 									<div
-										v-if="invoice.outstanding_amount > 0"
+										v-if="remainingBalance(invoice) > 0 && !hasPendingReturn(invoice)"
 										class="text-xs text-amber-700 mb-1"
 									>
 										{{
 											__("Unpaid: {0}", [
-												formatCurrency(invoice.outstanding_amount),
+												formatCurrency(remainingBalance(invoice)),
 											])
 										}}
 									</div>
@@ -436,8 +449,9 @@
 												>
 													{{ __("Return") }}
 												</span>
-												<span
-													v-else-if="invoice.outstanding_amount > 0"
+												<span v-else-if="hasPendingReturn(invoice)" class="px-2 py-1 text-xs font-medium bg-amber-100 text-amber-800 rounded">{{ __("Return pending sync") }}</span>
+												<span v-else-if="isCreditSettled(invoice)" class="px-2 py-1 text-xs font-medium bg-green-100 text-green-800 rounded">{{ __("Credit settled") }}</span>
+												<span v-else-if="remainingBalance(invoice) > 0 && !hasPendingReturn(invoice)"
 													class="px-2 py-1 text-xs font-medium bg-amber-100 text-amber-800 rounded"
 												>
 													{{
@@ -475,13 +489,13 @@
 													{{ formatCurrency(invoice.grand_total) }}
 												</span>
 												<div
-													v-if="invoice.outstanding_amount > 0"
+													v-if="remainingBalance(invoice) > 0 && !hasPendingReturn(invoice)"
 													class="text-xs text-amber-700"
 												>
 													{{
 														__("Unpaid: {0}", [
 															formatCurrency(
-																invoice.outstanding_amount
+																remainingBalance(invoice)
 															),
 														])
 													}}
@@ -1127,7 +1141,9 @@
 						v-if="!canSubmit && closingData && !showSuccessReport"
 						class="text-xs md:text-sm text-yellow-600 font-medium text-center sm:text-end"
 					>
-						{{ __("Please enter all closing amounts") }}
+						{{ offlinePreview || syncStore.isOffline || hasPendingDocuments || syncStore.totalPendingCount > 0
+							? __("Reconnect and sync pending documents before closing the shift.")
+							: __("Please enter all closing amounts") }}
 					</div>
 
 					<!-- Success message (shown in report view) -->
@@ -1183,6 +1199,11 @@ import { usePOSSettingsStore } from "../stores/posSettings";
 import { usePOSShiftStore } from "../stores/posShift";
 import { printEODReport } from "../utils/printEod";
 import TranslatedHTML from "./common/TranslatedHTML.vue";
+import { remainingShiftBalance, closingPreviewKey } from "../utils/shiftBalances.mjs";
+import { db } from "../utils/offline/db";
+import { offlineWorker } from "../utils/offline/workerClient";
+import { usePOSSyncStore } from "../stores/posSync";
+import { session } from "../data/session";
 
 const props = defineProps({
 	modelValue: {
@@ -1210,6 +1231,20 @@ const posSettingsStore = usePOSSettingsStore();
 const { hideExpectedAmount } = storeToRefs(posSettingsStore);
 
 const shiftStore = usePOSShiftStore();
+const syncStore = usePOSSyncStore();
+const offlinePreview = ref(false);
+const previewCachedAt = ref(null);
+const pendingReturnNames = ref(new Set());
+const hasPendingDocuments = ref(false);
+function remainingBalance(invoice) {
+	return remainingShiftBalance(invoice, closingData.value?.pos_transactions || []);
+}
+function hasPendingReturn(invoice) {
+	return !invoice.is_return && pendingReturnNames.value.has(invoice.sales_invoice || invoice.pos_invoice);
+}
+function isCreditSettled(invoice) {
+	return !invoice.is_return && Number(invoice.outstanding_amount) > 0 && remainingBalance(invoice) === 0;
+}
 
 const closingData = ref(null);
 const closingDataResource = getClosingShiftData;
@@ -1235,7 +1270,7 @@ watch(open, async (isOpen) => {
 		}, 60_000);
 
 		// Refresh POS settings to get latest hideExpectedAmount value
-		await posSettingsStore.reloadSettings();
+		if (!syncStore.isOffline) await posSettingsStore.reloadSettings();
 		loadClosingData();
 	} else {
 		// Resume the shift duration counter
@@ -1261,9 +1296,29 @@ async function loadClosingData() {
 	try {
 		errorMessage.value = ""; // Clear any previous errors
 
-		const data = await closingDataResource.submit({
-			opening_shift: props.openingShift,
-		});
+		const key = closingPreviewKey(session.user, shiftStore.profileName, props.openingShift);
+		offlinePreview.value = syncStore.isOffline;
+		const pending = (await offlineWorker.getOfflineInvoices()).filter(entry =>
+			!entry.synced && entry.data?.posa_pos_opening_shift === props.openingShift);
+		hasPendingDocuments.value = pending.length > 0 || syncStore.pendingExpensesCount > 0;
+		pendingReturnNames.value = new Set(pending.filter(entry => entry.data.is_return)
+			.map(entry => entry.data.return_against));
+		let data;
+		if (offlinePreview.value) {
+			const cached = await db.settings.get(key);
+			if (!cached?.value || Date.now() - cached.value.cachedAt > 86400000) {
+				throw new Error("Open shift details online to refresh the offline preview.");
+			}
+			data = JSON.parse(JSON.stringify(cached.value.data));
+			previewCachedAt.value = cached.value.cachedAt;
+		} else {
+			data = await closingDataResource.submit({ opening_shift: props.openingShift });
+			previewCachedAt.value = Date.now();
+			await db.settings.put({ key, value: { cachedAt: previewCachedAt.value,
+				data: JSON.parse(JSON.stringify(data)) } }).catch(error => {
+				console.warn("Unable to cache shift preview", error);
+			});
+		}
 
 		// Make payment_reconciliation reactive
 		if (data.payment_reconciliation) {
@@ -1291,7 +1346,9 @@ async function loadClosingData() {
 	} catch (error) {
 		console.error("Error loading closing data:", error);
 		errorMessage.value =
-			"Unable to load shift data. Please check your connection and try again.";
+			offlinePreview.value
+				? "Open shift details online to refresh the offline preview."
+				: "Unable to load shift data. Please check your connection and try again.";
 	}
 }
 
@@ -1309,6 +1366,7 @@ function updateClosingAmount(payment, value) {
 }
 
 const canSubmit = computed(() => {
+	if (offlinePreview.value || syncStore.isOffline || hasPendingDocuments.value || syncStore.totalPendingCount > 0) return false;
 	if (!closingData.value || !closingData.value.payment_reconciliation) return false;
 
 	// Check if all closing amounts have been manually entered
@@ -1322,7 +1380,7 @@ const canSubmit = computed(() => {
 });
 
 async function submitClosing() {
-	if (!closingData.value) return;
+	if (!closingData.value || !canSubmit.value) return;
 
 	try {
 		errorMessage.value = ""; // Clear any previous errors

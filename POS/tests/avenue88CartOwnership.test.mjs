@@ -7,7 +7,7 @@ import { quotePromotionCart } from "../src/utils/pos_promotion_checkout.mjs";
 
 // Exercise Vue's real post-flush watcher, debounce and queue, not only the quote.
 const require = createRequire(import.meta.url);
-const { ref, computed, watch, nextTick, effectScope } = require(process.env.AVENUE88_TEST_VUE || "vue");
+const { ref, computed, watch, nextTick, effectScope, reactive } = require(process.env.AVENUE88_TEST_VUE || "vue");
 const cartSource = readFileSync(new URL("../src/stores/posCart.js", import.meta.url), "utf8");
 const saleSource = readFileSync(new URL("../src/pages/POSSale.vue", import.meta.url), "utf8");
 const invoiceSource = readFileSync(new URL("../src/composables/useInvoice.js", import.meta.url), "utf8");
@@ -27,7 +27,8 @@ function fixture({ offline = false, enabled = true, prices = [2495], qty = 1 } =
     item_code: "SKU" + i, quantity: qty, uom: "Unit", price_list_rate: price, rate: price,
     discount_percentage: 0, discount_amount: 0, amount: price * qty,
   })));
-  const shiftStore = { currentProfile: { custom_avenue88_promotions_enabled: enabled } };
+  const shiftStore = reactive({ currentProfile: { custom_avenue88_promotions_enabled: enabled } });
+  const unmountCallbacks = [];
   const errors = [];
   const bundle = {
     configuration: { profile, timeZone: "Africa/Cairo", siteDate: date, validDays: 1, promotions: [
@@ -55,8 +56,9 @@ function fixture({ offline = false, enabled = true, prices = [2495], qty = 1 } =
     COUPON_DISCOUNT_SOURCE: "coupon", offlineState: { isOffline: offline },
     roundCurrency: value => Math.round(value * 100) / 100, fnfLockedDiscountAmount: () => null,
     calculateTotalTaxRate: () => 0, taxInclusive: ref(false), rebuildIncrementalCache() {},
-    calculatingPromotions: ref(false), checkoutPromotionQuote: ref(null),
-    itemStore: { allItems: [] }, offlineStore: { isOffline: offline }, session: { user: "cashier" },
+    calculatingPromotions: ref(false), checkoutPromotionQuote: ref(null), promotionCalculationError: ref(""),
+    onUnmounted: fn => unmountCallbacks.push(fn),
+    itemStore: { allItems: [] }, offlineStore: reactive({ isOffline: offline }), session: { user: "cashier" },
     refreshPromotionCatalog: async () => bundle, readPromotionCatalog: async () => bundle,
     quotePromotionCart, showError: message => errors.push(message), __: message => message,
   });
@@ -78,11 +80,11 @@ function fixture({ offline = false, enabled = true, prices = [2495], qty = 1 } =
     cancelPendingOfferProcessing() { context.debouncedProcessOffers.cancel(); vm.runInContext("offerQueue.cancel()", context); },
   };
   context.cartStore = cartStore;
-  vm.runInContext(section(saleSource, "function promotionCartSignature()", "async function handleProceedToPayment()"), context);
+  scope.run(() => vm.runInContext(section(saleSource, "function promotionCartSignature()", "async function handleProceedToPayment()"), context));
   return { context, invoiceItems, shiftStore, errors, bundle,
     total: () => invoiceItems.value.reduce((sum, item) => sum + item.amount, 0),
     async settle() { await nextTick(); await sleep(420); await nextTick(); },
-    cleanup() { context.debouncedProcessOffers.cancel(); scope.stop(); },
+    cleanup() { unmountCallbacks.forEach(fn => fn()); context.debouncedProcessOffers.cancel(); scope.stop(); },
   };
 }
 
@@ -164,5 +166,124 @@ test("switching to Avenue88 while eligibility is pending prevents legacy cleanup
     f.context.recalculateItem(line);
     release(); await pending; await f.settle();
     assert.equal(f.total(), 1996);
+  } finally { f.cleanup(); }
+});
+
+
+test("adding the first item automatically calculates its percentage discount", async () => {
+  const f = fixture();
+  try {
+    await f.settle();
+    assert.equal(f.total(), 1996);
+    assert.equal(f.context.calculatingPromotions.value, false);
+    assert.equal(f.context.checkoutPromotionQuote.value.savings, 49900);
+  } finally { f.cleanup(); }
+});
+
+test("automatic quantity changes select Buy Get then restore percentage below its threshold", async () => {
+  const f = fixture();
+  try {
+    await f.settle();
+    const line = f.invoiceItems.value[0];
+    line.quantity = 3; f.context.recalculateItem(line);
+    await nextTick();
+    assert.equal(f.context.checkoutPromotionQuote.value, null);
+    assert.equal(f.total(), 7485); // Old fixed discount cleared while a fresh quote is pending.
+    await f.settle();
+    assert.equal(f.total(), 2495);
+    line.quantity = 2; f.context.recalculateItem(line);
+    await f.settle();
+    assert.equal(f.total(), 3992);
+  } finally { f.cleanup(); }
+});
+
+test("adding and removing different priced items recalculates the best deal automatically", async () => {
+  const f = fixture({ prices: [2495, 1995, 2250] });
+  try {
+    const [first, second, third] = f.invoiceItems.value;
+    f.invoiceItems.value = [first];
+    await f.settle();
+    assert.equal(f.total(), 1996);
+    f.invoiceItems.value.push(second, third);
+    await f.settle();
+    assert.equal(f.total(), 2495);
+    f.invoiceItems.value.pop();
+    await f.settle();
+    assert.equal(f.total(), 3592);
+    f.invoiceItems.value = [];
+    await f.settle();
+    assert.equal(f.total(), 0);
+    assert.equal(f.context.checkoutPromotionQuote.value, null);
+    assert.equal(f.context.calculatingPromotions.value, false);
+  } finally { f.cleanup(); }
+});
+
+test("automatic offline pricing uses cached rules without making any network request", async () => {
+  const f = fixture({ offline: true });
+  try {
+    f.context.refreshPromotionCatalog = () => { throw Error("Network must not be used offline"); };
+    await f.settle();
+    assert.equal(f.total(), 1996);
+    f.invoiceItems.value[0].quantity = 3;
+    await f.settle();
+    assert.equal(f.total(), 2495);
+    f.invoiceItems.value[0].quantity = 2;
+    await f.settle();
+    assert.equal(f.total(), 3992);
+    assert.equal(f.errors.length, 0);
+    assert.equal(f.context.promotionCalculationError.value, "");
+  } finally { f.cleanup(); }
+});
+
+test("a late response cannot publish an obsolete quote after a rapid quantity edit", async () => {
+  const f = fixture();
+  try {
+    const releases = [];
+    f.context.refreshPromotionCatalog = () => new Promise(resolve => releases.push(() => resolve(f.bundle)));
+    await sleep(180);
+    assert.equal(releases.length, 1);
+    f.invoiceItems.value[0].quantity = 3;
+    await nextTick(); await sleep(180);
+    assert.equal(releases.length, 2);
+    releases[0]();
+    await nextTick(); await sleep(0);
+    assert.equal(f.context.checkoutPromotionQuote.value, null);
+    assert.equal(f.context.calculatingPromotions.value, true);
+    releases[1]();
+    await f.settle();
+    assert.equal(f.total(), 2495);
+    assert.equal(f.errors.length, 0);
+  } finally { f.cleanup(); }
+});
+
+test("missing offline promotion data reports an error instead of retaining a stale discount", async () => {
+  const f = fixture({ offline: true });
+  try {
+    await f.settle();
+    f.context.readPromotionCatalog = async () => null;
+    f.invoiceItems.value[0].quantity = 3;
+    await f.settle();
+    assert.equal(f.total(), 7485);
+    assert.equal(f.context.checkoutPromotionQuote.value, null);
+    assert.match(f.context.promotionCalculationError.value, /Sync promotion data/);
+    assert.equal(f.context.calculatingPromotions.value, false);
+    assert.equal(f.errors.length, 0); // Automatic failures are inline, without repeated toasts.
+  } finally { f.cleanup(); }
+});
+
+test("clearing the cart while a quote is pending prevents its late result from restoring a discount", async () => {
+  const f = fixture();
+  try {
+    let finish;
+    f.context.refreshPromotionCatalog = () => new Promise(resolve => { finish = resolve; });
+    await sleep(180);
+    assert.equal(typeof finish, "function");
+    f.invoiceItems.value = [];
+    await nextTick();
+    finish(f.bundle);
+    await f.settle();
+    assert.equal(f.total(), 0);
+    assert.equal(f.context.checkoutPromotionQuote.value, null);
+    assert.equal(f.context.calculatingPromotions.value, false);
   } finally { f.cleanup(); }
 });

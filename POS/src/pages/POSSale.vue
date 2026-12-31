@@ -437,6 +437,7 @@
 								:applied-offers="cartStore.appliedOffers"
 						:promotions-enabled="!!shiftStore.currentProfile?.custom_avenue88_promotions_enabled"
 						:calculating-promotions="calculatingPromotions"
+						:promotion-error="promotionCalculationError"
 						@calculate-promotions="calculateCartPromotions"
 								:warehouses="profileWarehouses"
 								@update-quantity="cartStore.updateItemQuantity"
@@ -1236,6 +1237,7 @@ const bootstrapStore = useBootstrapStore();
 const settingsStore = posSettingsStore
 const checkoutPromotionQuote = ref(null)
 const calculatingPromotions = ref(false)
+const promotionCalculationError = ref("")
 
 // Real-time stock updates
 const { onStockUpdate } = useRealtimeStock();
@@ -2205,66 +2207,124 @@ function promotionCartSignature() {
 		[item.item_code, item.quantity, item.uom, item.price_list_rate ?? item.rate])])
 }
 
-// Share the authoritative quote between cart preview and checkout.
-async function calculateCartPromotions() {
-	if (calculatingPromotions.value) return false
-	calculatingPromotions.value = true
+// A changed basket invalidates its quote immediately; only the latest calculation may publish.
+let promotionCalculationVersion = 0
+let promotionCalculationTimer = null
+
+function clearCartPromotionPreview() {
 	checkoutPromotionQuote.value = null
-	const cartSnapshot = promotionCartSignature()
-	if (shiftStore.currentProfile?.custom_avenue88_promotions_enabled) {
-		// Stop an earlier legacy offer request before it can overwrite this quote.
-		cartStore.cancelPendingOfferProcessing()
-		try {
-			const profile = cartStore.posProfile
-			const codes = [...itemStore.allItems, ...cartStore.invoiceItems].map(item => item.item_code).filter(Boolean)
-			const bundle = offlineStore.isOffline
-				? await readPromotionCatalog(session.user, profile)
-				: await refreshPromotionCatalog(session.user, profile, codes)
-			if (!bundle || profile !== cartStore.posProfile) {
-				throw new Error(__("Sync promotion data for this POS profile before checkout."))
-			}
-			const date = new Intl.DateTimeFormat("sv-SE", { timeZone: bundle.configuration.timeZone }).format(new Date())
-			const age = (Date.parse(date) - Date.parse(bundle.configuration.siteDate)) / 86400000
-			if (!Number.isInteger(age) || age < 0 || age > bundle.configuration.validDays) {
-				throw new Error(__("Reconnect this terminal to refresh its promotion data before checkout."))
-			}
-			const itemProofs = Object.create(null)
-			const facts = Object.create(null)
-			const lines = cartStore.invoiceItems.map(line => {
-				const proof = bundle.catalog[line.item_code]
-				if (!proof || line.uom !== proof.uom ||
-					Math.round((line.price_list_rate ?? line.rate) * 100) !== proof.basePrice) {
-					throw new Error(__("Refresh the catalog price for {0} before checkout.", [line.item_code]))
-				}
-				itemProofs[line.item_code] = proof
-				facts[line.item_code] = proof.facts
-				return { item_code: line.item_code, qty: line.quantity, basePrice: proof.basePrice }
-			})
-			if (cartSnapshot !== promotionCartSignature()) {
-				throw new Error(__("The cart changed. Calculate promotions again."))
-			}
-			const quote = quotePromotionCart(lines, facts, bundle.configuration, date)
-			const discounts = new Map()
-			for (const line of quote.lines) {
-				discounts.set(line.cartLine, (discounts.get(line.cartLine) || 0) + line.qty * line.unitDiscount)
-			}
-			for (const [index, item] of cartStore.invoiceItems.entries()) {
-				item.discount_percentage = 0
-				item.discount_amount = (discounts.get(index) || 0) / 100
-				item.discount_source = item.discount_amount > 0 ? "auto_discount" : ""
-				cartStore.recalculateItem(item)
-			}
-			cartStore.rebuildIncrementalCache()
-			checkoutPromotionQuote.value = { ...quote, snapshot: bundle.configuration, itemProofs }
-		} catch (error) {
-			showError(error.message)
-			calculatingPromotions.value = false
-			return false
-		}
+	let changed = false
+	for (const item of cartStore.invoiceItems) {
+		if (!item._avenue88_promotion) continue
+		item.discount_percentage = 0
+		item.discount_amount = 0
+		item.discount_source = ""
+		item.discount_mode = null
+		delete item._avenue88_promotion
+		cartStore.recalculateItem(item)
+		changed = true
 	}
-	calculatingPromotions.value = false
-	return true
+	if (changed) cartStore.rebuildIncrementalCache()
 }
+
+// Share the authoritative quote between automatic preview and checkout.
+async function calculateCartPromotions({ automatic = false } = {}) {
+	clearTimeout(promotionCalculationTimer)
+	promotionCalculationTimer = null
+	const version = ++promotionCalculationVersion
+	const cartSnapshot = promotionCartSignature()
+	if (!shiftStore.currentProfile?.custom_avenue88_promotions_enabled || cartStore.invoiceItems.length === 0) {
+		calculatingPromotions.value = false
+		return true
+	}
+	calculatingPromotions.value = true
+	promotionCalculationError.value = ""
+	checkoutPromotionQuote.value = null
+	// Stop an earlier legacy offer request before it can overwrite this quote.
+	cartStore.cancelPendingOfferProcessing()
+	try {
+		const profile = cartStore.posProfile
+		const codes = [...new Set(cartStore.invoiceItems.map(item => item.item_code).filter(Boolean))]
+		const bundle = offlineStore.isOffline
+			? await readPromotionCatalog(session.user, profile)
+			: await refreshPromotionCatalog(session.user, profile, codes)
+		if (version !== promotionCalculationVersion || cartSnapshot !== promotionCartSignature()) return false
+		if (!bundle || profile !== cartStore.posProfile) {
+			throw new Error(__("Sync promotion data for this POS profile before checkout."))
+		}
+		const date = new Intl.DateTimeFormat("sv-SE", { timeZone: bundle.configuration.timeZone }).format(new Date())
+		const age = (Date.parse(date) - Date.parse(bundle.configuration.siteDate)) / 86400000
+		if (!Number.isInteger(age) || age < 0 || age > bundle.configuration.validDays) {
+			throw new Error(__("Reconnect this terminal to refresh its promotion data before checkout."))
+		}
+		const itemProofs = Object.create(null)
+		const facts = Object.create(null)
+		const lines = cartStore.invoiceItems.map(line => {
+			const proof = bundle.catalog[line.item_code]
+			if (!proof || line.uom !== proof.uom ||
+				Math.round((line.price_list_rate ?? line.rate) * 100) !== proof.basePrice) {
+				throw new Error(__("Refresh the catalog price for {0} before checkout.", [line.item_code]))
+			}
+			itemProofs[line.item_code] = proof
+			facts[line.item_code] = proof.facts
+			return { item_code: line.item_code, qty: line.quantity, basePrice: proof.basePrice }
+		})
+		const quote = quotePromotionCart(lines, facts, bundle.configuration, date)
+		const discounts = new Map()
+		for (const line of quote.lines) {
+			discounts.set(line.cartLine, (discounts.get(line.cartLine) || 0) + line.qty * line.unitDiscount)
+		}
+		for (const [index, item] of cartStore.invoiceItems.entries()) {
+			item.discount_percentage = 0
+			item.discount_amount = (discounts.get(index) || 0) / 100
+			item.discount_source = item.discount_amount > 0 ? "auto_discount" : ""
+			item._avenue88_promotion = true
+			cartStore.recalculateItem(item)
+		}
+		cartStore.rebuildIncrementalCache()
+		checkoutPromotionQuote.value = { ...quote, snapshot: bundle.configuration, itemProofs }
+		return true
+	} catch (error) {
+		if (version !== promotionCalculationVersion) return false
+		clearCartPromotionPreview()
+		promotionCalculationError.value = error.message
+		if (!automatic) showError(error.message)
+		return false
+	} finally {
+		if (version === promotionCalculationVersion) calculatingPromotions.value = false
+	}
+}
+
+watch(
+	() => JSON.stringify([
+		session.user, shiftStore.currentProfile?.custom_avenue88_promotions_enabled,
+		offlineStore.isOffline, promotionCartSignature(),
+	]),
+	() => {
+		clearTimeout(promotionCalculationTimer)
+		promotionCalculationTimer = null
+		++promotionCalculationVersion
+		clearCartPromotionPreview()
+		promotionCalculationError.value = ""
+		if (!session.user || !shiftStore.currentProfile?.custom_avenue88_promotions_enabled ||
+			!cartStore.posProfile || cartStore.invoiceItems.length === 0) {
+			calculatingPromotions.value = false
+			return
+		}
+		calculatingPromotions.value = true
+		promotionCalculationTimer = setTimeout(() => {
+			promotionCalculationTimer = null
+			void calculateCartPromotions({ automatic: true })
+		}, 150)
+	},
+	// Run after a cart action finishes updating its incremental totals.
+	{ immediate: true, flush: "post" },
+)
+
+onUnmounted(() => {
+	clearTimeout(promotionCalculationTimer)
+	++promotionCalculationVersion
+})
 
 async function handleProceedToPayment() {
 	if (cartStore.isEmpty) {

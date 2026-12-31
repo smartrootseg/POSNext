@@ -74,5 +74,35 @@ class ClosingRefundTotals(unittest.TestCase):
         self.assertEqual((s["grand_total"],s["collected_total"],s["outstanding_total"]),(2495,2495,0))
         self.assertEqual({x.mode_of_payment:x.expected_amount for x in p},{"Cash":2000,"Credit Card":1495})
 
+class RemainingReceivableDisplay(unittest.TestCase):
+    def test_settled_credit_uses_native_zero_without_changing_shift_credit(self):
+        sale=invoice(2495)
+        sale.outstanding_amount=0
+        s,p,_,rows=run([sale])
+        self.assertEqual(rows[0]["remaining_outstanding_amount"],0)
+        self.assertEqual(rows[0]["outstanding_amount"],2495)
+        self.assertEqual(s["outstanding_total"],2495)
+        self.assertEqual(p[0].expected_amount,1000)
+    def test_partial_return_or_later_payment_shows_only_remaining_balance(self):
+        sale=invoice(2495)
+        sale.outstanding_amount=500
+        _,_,_,rows=run([sale])
+        self.assertEqual(rows[0]["remaining_outstanding_amount"],500)
+    def test_credit_note_negative_balance_is_not_customer_unpaid(self):
+        ret=invoice(-2495)
+        ret.outstanding_amount=-2495
+        _,_,_,rows=run([ret])
+        self.assertEqual(rows[0]["remaining_outstanding_amount"],0)
+        self.assertEqual(rows[0]["outstanding_amount"],-2495)
+    def test_current_balance_converts_to_company_currency(self):
+        sale=invoice(200)
+        sale.conversion_rate=50
+        sale.outstanding_amount=25
+        _,_,_,rows=run([sale])
+        self.assertEqual(rows[0]["remaining_outstanding_amount"],1250)
+    def test_missing_native_balance_retains_unpaid_legacy_amount(self):
+        _,_,_,rows=run([invoice(2495)])
+        self.assertEqual(rows[0]["remaining_outstanding_amount"],2495)
+
 if __name__ == "__main__":
     unittest.main()
